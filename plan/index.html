@@ -1,0 +1,317 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Repositorio de archivos</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: Canvas; color: CanvasText; }
+  main { width: min(900px, calc(100% - 32px)); margin: 42px auto; }
+  header { margin-bottom: 24px; }
+  h1 { margin: 0 0 6px; font-size: clamp(1.5rem, 4vw, 2rem); }
+  p { color: GrayText; line-height: 1.5; }
+  .panel { border: 1px solid color-mix(in srgb, CanvasText 18%, transparent); border-radius: 14px; padding: 20px; margin: 16px 0; }
+  label { display: block; font-weight: 600; margin: 12px 0 6px; }
+  input, button { font: inherit; min-height: 44px; border-radius: 9px; }
+  input[type=password], input[type=file] { width: 100%; padding: 9px 11px; border: 1px solid color-mix(in srgb, CanvasText 28%, transparent); background: Canvas; color: CanvasText; }
+  button { padding: 9px 15px; border: 0; background: #2563eb; color: white; cursor: pointer; font-weight: 650; }
+  button.secondary { background: color-mix(in srgb, CanvasText 12%, Canvas); color: CanvasText; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  .row > * { flex: 0 0 auto; }
+  .status { min-height: 24px; margin-top: 12px; color: GrayText; overflow-wrap: anywhere; }
+  .error { color: #dc2626; }
+  .success { color: #15803d; }
+  .file { display: flex; justify-content: space-between; gap: 14px; align-items: center; padding: 13px 0; border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
+  .file:last-child { border-bottom: 0; }
+  .file-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .file-meta { color: GrayText; font-size: .88rem; margin-top: 3px; }
+  .hidden { display: none !important; }
+  .warning { border-left: 4px solid #d97706; padding: 10px 12px; background: color-mix(in srgb, #d97706 10%, Canvas); border-radius: 6px; color: CanvasText; }
+  .small { font-size: .88rem; }
+  @media (max-width: 520px) { main { margin: 22px auto; } .panel { padding: 15px; } .file { align-items: flex-start; flex-direction: column; } }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Repositorio de archivos</h1>
+    <p>Sube, consulta y descarga documentos.</p>
+  </header>
+
+  <div class="panel warning small">
+    <strong>Importante:</strong> este HTML contiene las credenciales y la contraseña en el navegador.
+    Cualquier persona que pueda ver el código fuente podrá extraerlas. No uses este método para
+    información sensible ni compartas el HTML públicamente. El acceso por contraseña es una barrera
+    visual, no una autenticación segura del repositorio.
+  </div>
+
+  <section id="login" class="panel">
+    <h2>Acceso</h2>
+    <label for="password">Contraseña común</label>
+    <input id="password" type="password" autocomplete="current-password" placeholder="Introduce la contraseña">
+    <div class="row" style="margin-top:14px">
+      <button id="loginBtn">Ingresar</button>
+    </div>
+    <div id="loginStatus" class="status" role="status" aria-live="polite"></div>
+  </section>
+
+  <section id="app" class="hidden">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Subir archivos</h2>
+        <button id="logoutBtn" class="secondary" type="button">Cerrar sesión</button>
+      </div>
+      <label for="files">Seleccionar uno o varios archivos</label>
+      <input id="files" type="file" multiple>
+      <div class="row" style="margin-top:14px">
+        <button id="uploadBtn" type="button">Subir a GitHub</button>
+      </div>
+      <div id="uploadStatus" class="status" role="status" aria-live="polite"></div>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="justify-content:space-between">
+        <h2 style="margin:0">Archivos disponibles</h2>
+        <button id="refreshBtn" class="secondary" type="button">Actualizar</button>
+      </div>
+      <div id="fileList" style="margin-top:12px">Cargando...</div>
+      <div id="listStatus" class="status" role="status" aria-live="polite"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+/*
+  CONFIGURACIÓN: reemplaza los valores de ejemplo.
+  El token debe tener acceso al repositorio y permiso Contents: Read and write.
+  Recomendación: usa un Fine-grained Personal Access Token limitado a un solo repositorio.
+*/
+const CONFIG = {
+  githubOwner: "TU_USUARIO_GITHUB",
+  repository: "TU_REPOSITORIO",
+  branch: "main",
+  folder: "archivos",
+  githubToken: "PEGA_AQUI_TU_TOKEN",
+  commonPassword: "CAMBIA_ESTA_CONTRASENA"
+};
+
+const $ = (id) => document.getElementById(id);
+const apiBase = `https://api.github.com/repos/${encodeURIComponent(CONFIG.githubOwner)}/${encodeURIComponent(CONFIG.repository)}`;
+let unlocked = false;
+
+function configIsReady() {
+  return !Object.values(CONFIG).some(v => String(v).includes("TU_") || String(v).includes("PEGA_AQUI") || String(v).includes("CAMBIA_ESTA"));
+}
+function setStatus(id, message, kind = "") {
+  const el = $(id);
+  el.textContent = message;
+  el.className = "status " + kind;
+}
+function authHeaders(extra = {}) {
+  return {
+    "Authorization": `Bearer ${CONFIG.githubToken}`,
+    "Accept": "application/vnd.github+json",
+    "X-GitHub-Api-Version": "2022-11-28",
+    ...extra
+  };
+}
+function encodePath(path) {
+  return path.split("/").map(encodeURIComponent).join("/");
+}
+function formatSize(bytes) {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+function safeName(name) {
+  return name.replace(/[\/\\]/g, "_").replace(/\.\./g, "_").trim() || "archivo";
+}
+
+async function githubRequest(url, options = {}) {
+  const response = await fetch(url, { ...options, headers: { ...authHeaders(), ...(options.headers || {}) } });
+  if (!response.ok) {
+    let detail = "";
+    try { const data = await response.json(); detail = data.message || ""; } catch (_) {}
+    throw new Error(`GitHub respondió ${response.status}${detail ? ": " + detail : ""}`);
+  }
+  return response;
+}
+
+async function login() {
+  const entered = $("password").value;
+  if (!configIsReady()) {
+    setStatus("loginStatus", "Primero configura usuario, repositorio, token y contraseña en el bloque CONFIG del HTML.", "error");
+    return;
+  }
+  if (entered !== CONFIG.commonPassword) {
+    setStatus("loginStatus", "Contraseña incorrecta.", "error");
+    return;
+  }
+  unlocked = true;
+  $("login").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("password").value = "";
+  await loadFiles();
+}
+
+async function loadFiles() {
+  $("fileList").textContent = "Cargando archivos...";
+  setStatus("listStatus", "");
+  const path = CONFIG.folder.replace(/^\/+|\/+$/g, "");
+  const url = `${apiBase}/contents/${encodePath(path)}?ref=${encodeURIComponent(CONFIG.branch)}`;
+  try {
+    const response = await githubRequest(url);
+    const entries = await response.json();
+    if (!Array.isArray(entries)) throw new Error("La ruta configurada no es una carpeta.");
+    const files = entries.filter(item => item.type === "file").sort((a,b) => a.name.localeCompare(b.name, "es"));
+    $("fileList").replaceChildren();
+    if (!files.length) {
+      $("fileList").textContent = "Todavía no hay archivos.";
+      return;
+    }
+    for (const file of files) {
+      const row = document.createElement("div");
+      row.className = "file";
+      const info = document.createElement("div");
+      info.style.minWidth = "0";
+      const name = document.createElement("div");
+      name.className = "file-name";
+      name.textContent = file.name;
+      const meta = document.createElement("div");
+      meta.className = "file-meta";
+      meta.textContent = formatSize(file.size);
+      info.append(name, meta);
+      const actions = document.createElement("div");
+      actions.className = "row";
+      const view = document.createElement("button");
+      view.className = "secondary";
+      view.type = "button";
+      view.textContent = "Visualizar";
+      view.addEventListener("click", () => viewFile(file.path, file.name));
+      const download = document.createElement("button");
+      download.type = "button";
+      download.textContent = "Descargar";
+      download.addEventListener("click", () => downloadFile(file.path, file.name));
+      actions.append(view, download);
+      row.append(info, actions);
+      $("fileList").append(row);
+    }
+    setStatus("listStatus", `${files.length} archivo(s).`);
+  } catch (error) {
+    $("fileList").textContent = "No fue posible cargar la carpeta.";
+    setStatus("listStatus", error.message, "error");
+  }
+}
+
+async function getFileBlob(path) {
+  const url = `${apiBase}/contents/${encodePath(path)}?ref=${encodeURIComponent(CONFIG.branch)}`;
+  const response = await fetch(url, {
+    headers: authHeaders({ "Accept": "application/vnd.github.raw+json" })
+  });
+  if (!response.ok) {
+    let message = `No se pudo obtener el archivo (${response.status}).`;
+    try { const data = await response.json(); if (data.message) message += " " + data.message; } catch (_) {}
+    throw new Error(message);
+  }
+  return await response.blob();
+}
+
+async function downloadFile(path, name) {
+  try {
+    const blob = await getFileBlob(path);
+    const objectUrl = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = objectUrl;
+    a.download = name;
+    document.body.append(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
+  } catch (error) {
+    setStatus("listStatus", error.message, "error");
+  }
+}
+
+async function viewFile(path, name) {
+  setStatus("listStatus", `Preparando ${name}...`);
+  try {
+    const blob = await getFileBlob(path);
+    const objectUrl = URL.createObjectURL(blob);
+    const type = blob.type || "";
+    const isPreviewable = type.startsWith("image/") || type === "application/pdf" || type.startsWith("text/");
+    if (isPreviewable) {
+      const win = window.open(objectUrl, "_blank", "noopener");
+      if (!win) setStatus("listStatus", "El navegador bloqueó la ventana. Usa Descargar.", "error");
+      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
+    } else {
+      URL.revokeObjectURL(objectUrl);
+      setStatus("Este tipo de archivo no tiene vista previa en el navegador. Usa Descargar.");
+    }
+  } catch (error) {
+    setStatus("listStatus", error.message, "error");
+  }
+}
+
+async function uploadFiles() {
+  const selected = Array.from($("files").files || []);
+  if (!selected.length) {
+    setStatus("uploadStatus", "Selecciona al menos un archivo.", "error");
+    return;
+  }
+  $("uploadBtn").disabled = true;
+  let uploaded = 0;
+  try {
+    for (const file of selected) {
+      if (file.size > 20 * 1024 * 1024) {
+        throw new Error(`${file.name} supera 20 MB. Para este HTML conviene usar archivos de hasta 20 MB.`);
+      }
+      setStatus("uploadStatus", `Subiendo ${file.name} (${uploaded + 1}/${selected.length})...`);
+      const bytes = new Uint8Array(await file.arrayBuffer());
+      let binary = "";
+      const chunkSize = 0x8000;
+      for (let i = 0; i < bytes.length; i += chunkSize) {
+        binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+      }
+      const content = btoa(binary);
+      const stamp = new Date().toISOString().replace(/[:.]/g, "-");
+      const uniqueName = `${stamp}_${crypto.randomUUID()}_${safeName(file.name)}`;
+      const path = `${CONFIG.folder.replace(/^\/+|\/+$/g, "")}/${uniqueName}`;
+      const url = `${apiBase}/contents/${encodePath(path)}`;
+      const response = await githubRequest(url, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          message: `Carga de archivo: ${file.name}`,
+          content,
+          branch: CONFIG.branch
+        })
+      });
+      await response.json();
+      uploaded++;
+    }
+    $("files").value = "";
+    setStatus("uploadStatus", `${uploaded} archivo(s) subido(s) correctamente.`, "success");
+    await loadFiles();
+  } catch (error) {
+    setStatus("uploadStatus", error.message, "error");
+  } finally {
+    $("uploadBtn").disabled = false;
+  }
+}
+
+$("loginBtn").addEventListener("click", login);
+$("password").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
+$("uploadBtn").addEventListener("click", uploadFiles);
+$("refreshBtn").addEventListener("click", loadFiles);
+$("logoutBtn").addEventListener("click", () => {
+  unlocked = false;
+  $("app").classList.add("hidden");
+  $("login").classList.remove("hidden");
+  setStatus("loginStatus", "Sesión cerrada.");
+});
+</script>
+</body>
+</html>
