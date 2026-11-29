@@ -17,6 +17,7 @@
   input, button { font: inherit; min-height: 44px; border-radius: 9px; }
   input[type=password], input[type=file] { width: 100%; padding: 9px 11px; border: 1px solid color-mix(in srgb, CanvasText 28%, transparent); background: Canvas; color: CanvasText; }
   button { padding: 9px 15px; border: 0; background: #2563eb; color: white; cursor: pointer; font-weight: 650; }
+  button.danger { background: #dc2626; }
   button.secondary { background: color-mix(in srgb, CanvasText 12%, Canvas); color: CanvasText; }
   button:disabled { opacity: .5; cursor: not-allowed; }
   .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
@@ -73,10 +74,7 @@
     </div>
 
     <div class="panel">
-      <div class="row" style="justify-content:space-between">
-        <h2 style="margin:0">Archivos disponibles</h2>
-        <button id="refreshBtn" class="secondary" type="button">Actualizar</button>
-      </div>
+      <h2 style="margin:0">Archivos disponibles</h2>
       <div id="fileList" style="margin-top:12px">Cargando...</div>
       <div id="listStatus" class="status" role="status" aria-live="polite"></div>
     </div>
@@ -168,21 +166,37 @@ async function login() {
   $("app").classList.remove("hidden");
   $("password").value = "";
   await loadFiles();
+  startPolling();
 }
 
-async function loadFiles() {
-  $("fileList").textContent = "Cargando archivos...";
-  setStatus("listStatus", "");
+const POLL_MS = 5000;
+let pollTimer = null;
+let loadSeq = 0;
+let lastSignature = null;
+let busy = 0; // operaciones en curso (p. ej. eliminar): pausan el polling
+
+async function loadFiles({ silent = false } = {}) {
+  const seq = ++loadSeq;
+  if (!silent) {
+    $("fileList").textContent = "Cargando archivos...";
+    setStatus("listStatus", "");
+  }
   const path = CONFIG.folder.replace(/^\/+|\/+$/g, "");
   const url = `${apiBase}/contents/${encodePath(path)}?ref=${encodeURIComponent(CONFIG.branch)}`;
   try {
-    const response = await githubRequest(url);
+    // no-store: evita que el navegador sirva la lista en caché (GitHub permite ~60 s)
+    const response = await githubRequest(url, { cache: "no-store" });
     const entries = await response.json();
+    if (seq !== loadSeq) return; // llegó una petición más reciente
     if (!Array.isArray(entries)) throw new Error("La ruta configurada no es una carpeta.");
     const files = entries.filter(item => item.type === "file").sort((a,b) => a.name.localeCompare(b.name, "es"));
+    const signature = files.map(f => `${f.path}:${f.sha}`).join("|");
+    if (silent && signature === lastSignature) return; // sin cambios: no re-renderiza
+    lastSignature = signature;
     $("fileList").replaceChildren();
     if (!files.length) {
       $("fileList").textContent = "Todavía no hay archivos.";
+      setStatus("listStatus", "");
       return;
     }
     for (const file of files) {
@@ -199,23 +213,63 @@ async function loadFiles() {
       info.append(name, meta);
       const actions = document.createElement("div");
       actions.className = "row";
-      const view = document.createElement("button");
-      view.className = "secondary";
-      view.type = "button";
-      view.textContent = "Visualizar";
-      view.addEventListener("click", () => viewFile(file.path, file.name));
       const download = document.createElement("button");
       download.type = "button";
       download.textContent = "Descargar";
       download.addEventListener("click", () => downloadFile(file.path, file.name));
-      actions.append(view, download);
+      const del = document.createElement("button");
+      del.type = "button";
+      del.className = "danger";
+      del.textContent = "Eliminar";
+      del.addEventListener("click", () => deleteFile(file, del));
+      actions.append(download, del);
       row.append(info, actions);
       $("fileList").append(row);
     }
     setStatus("listStatus", `${files.length} archivo(s).`);
   } catch (error) {
-    $("fileList").textContent = "No fue posible cargar la carpeta.";
+    if (seq !== loadSeq) return;
+    if (!silent) $("fileList").textContent = "No fue posible cargar la carpeta.";
     setStatus("listStatus", error.message, "error");
+  }
+}
+
+function startPolling() {
+  stopPolling();
+  const tick = async () => {
+    if (!unlocked) return;
+    if (!document.hidden && !busy) await loadFiles({ silent: true });
+    if (unlocked) pollTimer = setTimeout(tick, POLL_MS);
+  };
+  pollTimer = setTimeout(tick, POLL_MS);
+}
+function stopPolling() {
+  clearTimeout(pollTimer);
+  pollTimer = null;
+}
+
+async function deleteFile(file, button) {
+  if (!confirm(`¿Eliminar "${file.name}"?\n\nSe borrará del repositorio.`)) return;
+  busy++;
+  button.disabled = true;
+  setStatus("listStatus", `Eliminando ${file.name}...`);
+  try {
+    await githubRequest(`${apiBase}/contents/${encodePath(file.path)}`, {
+      method: "DELETE",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: `Eliminación de archivo: ${file.name}`,
+        sha: file.sha,
+        branch: CONFIG.branch
+      })
+    });
+    await loadFiles();
+    setStatus("listStatus", `"${file.name}" eliminado.`, "success");
+  } catch (error) {
+    button.disabled = false;
+    setStatus("listStatus", error.message, "error");
+  } finally {
+    busy--;
   }
 }
 
@@ -243,26 +297,6 @@ async function downloadFile(path, name) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 30000);
-  } catch (error) {
-    setStatus("listStatus", error.message, "error");
-  }
-}
-
-async function viewFile(path, name) {
-  setStatus("listStatus", `Preparando ${name}...`);
-  try {
-    const blob = await getFileBlob(path);
-    const objectUrl = URL.createObjectURL(blob);
-    const type = blob.type || "";
-    const isPreviewable = type.startsWith("image/") || type === "application/pdf" || type.startsWith("text/");
-    if (isPreviewable) {
-      const win = window.open(objectUrl, "_blank", "noopener");
-      if (!win) setStatus("listStatus", "El navegador bloqueó la ventana. Usa Descargar.", "error");
-      setTimeout(() => URL.revokeObjectURL(objectUrl), 60000);
-    } else {
-      URL.revokeObjectURL(objectUrl);
-      setStatus("Este tipo de archivo no tiene vista previa en el navegador. Usa Descargar.");
-    }
   } catch (error) {
     setStatus("listStatus", error.message, "error");
   }
@@ -318,9 +352,13 @@ async function uploadFiles() {
 $("loginBtn").addEventListener("click", login);
 $("password").addEventListener("keydown", e => { if (e.key === "Enter") login(); });
 $("uploadBtn").addEventListener("click", uploadFiles);
-$("refreshBtn").addEventListener("click", loadFiles);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && unlocked && !busy) loadFiles({ silent: true });
+});
 $("logoutBtn").addEventListener("click", () => {
   unlocked = false;
+  stopPolling();
+  lastSignature = null;
   $("app").classList.add("hidden");
   $("login").classList.remove("hidden");
   setStatus("loginStatus", "Sesión cerrada.");
