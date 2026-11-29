@@ -92,7 +92,7 @@
       <!-- <label for="files">Seleccionar uno o varios archivos</label> -->
       <input id="files" type="file" multiple>
       <div class="row" style="margin-top:14px">
-        <button id="uploadBtn" type="button">Subir Archivo</button>
+        <button id="uploadBtn" type="button">Subir</button>
       </div>
       <div id="uploadStatus" class="status" role="status" aria-live="polite"></div>
     </div>
@@ -247,7 +247,7 @@ async function loadFiles({ silent = false } = {}) {
       actions.className = "row";
       const download = document.createElement("button");
       download.type = "button";
-      download.textContent = "▼";
+      download.textContent = "Bajar";
       download.addEventListener("click", () => downloadFile(file.path, file.name, file.sha));
       const del = document.createElement("button");
       del.type = "button";
