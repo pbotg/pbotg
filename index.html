@@ -12,7 +12,7 @@
 <style>
   :root { color-scheme: light dark; font-family: system-ui, -apple-system, Segoe UI, sans-serif; }
   * { box-sizing: border-box; }
-  body { margin: 0; background: Canvas; color: CanvasText; }
+  body { margin: 0; background: #fff; color: #000; position:absolute; width:100%; height:100% }
   main { width: min(900px, calc(100% - 32px)); margin: 42px auto; }
   header { margin-bottom: 24px; margin-top: 120px; font-weight:bold; color:#000; }
   h1 { margin: 0 0 6px; font-size: clamp(1.5rem, 4vw, 2rem); }
@@ -36,7 +36,9 @@
   .success { color: #15803d; }
   .file { display: flex; justify-content: space-between; gap: 14px; align-items: center; /*padding: 13px 0;*/ border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
   .file:last-child { border-bottom: 0; }
-  .file-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .file-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; cursor: pointer; }
+  .file-name:hover { text-decoration: underline; }
+  .file-name:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   .file-meta { color: GrayText; font-size: .88rem; margin-top: 3px; display:none; }
   .hidden { display: none !important; }
   .warning { border-left: 4px solid #d97706; padding: 10px 12px; background: color-mix(in srgb, #d97706 10%, Canvas); border-radius: 6px; color: CanvasText; }
@@ -92,7 +94,7 @@
       <!-- <label for="files">Seleccionar uno o varios archivos</label> -->
       <input id="files" type="file" multiple>
       <div class="row" style="margin-top:14px">
-        <button id="uploadBtn" type="button">Subir Archivo</button>
+        <button id="uploadBtn" type="button">Subir</button>
       </div>
       <div id="uploadStatus" class="status" role="status" aria-live="polite"></div>
     </div>
@@ -239,22 +241,28 @@ async function loadFiles({ silent = false } = {}) {
       const name = document.createElement("div");
       name.className = "file-name";
       name.textContent = file.name;
+      name.setAttribute("role", "button");
+      name.setAttribute("tabindex", "0");
+      name.setAttribute("aria-label", `Descargar ${file.name}`);
+      name.addEventListener("click", () => downloadFile(file.path, file.name, file.sha));
+      name.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          downloadFile(file.path, file.name, file.sha);
+        }
+      });
       const meta = document.createElement("div");
       meta.className = "file-meta";
       meta.textContent = formatSize(file.size);
       info.append(name, meta);
       const actions = document.createElement("div");
       actions.className = "row";
-      const download = document.createElement("button");
-      download.type = "button";
-      download.textContent = "▼";
-      download.addEventListener("click", () => downloadFile(file.path, file.name, file.sha));
       const del = document.createElement("button");
       del.type = "button";
       del.className = "danger";
       del.textContent = "X";
       del.addEventListener("click", () => deleteFile(file, del));
-      actions.append(download, del);
+      actions.append(del);
       row.append(info, actions);
       $("fileList").append(row);
     }
