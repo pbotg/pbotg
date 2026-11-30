@@ -36,7 +36,9 @@
   .success { color: #15803d; }
   .file { display: flex; justify-content: space-between; gap: 14px; align-items: center; /*padding: 13px 0;*/ border-bottom: 1px solid color-mix(in srgb, CanvasText 12%, transparent); }
   .file:last-child { border-bottom: 0; }
-  .file-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; }
+  .file-name { min-width: 0; overflow-wrap: anywhere; font-weight: 600; cursor: pointer; }
+  .file-name:hover { text-decoration: underline; }
+  .file-name:focus-visible { outline: 2px solid currentColor; outline-offset: 3px; }
   .file-meta { color: GrayText; font-size: .88rem; margin-top: 3px; display:none; }
   .hidden { display: none !important; }
   .warning { border-left: 4px solid #d97706; padding: 10px 12px; background: color-mix(in srgb, #d97706 10%, Canvas); border-radius: 6px; color: CanvasText; }
@@ -239,22 +241,28 @@ async function loadFiles({ silent = false } = {}) {
       const name = document.createElement("div");
       name.className = "file-name";
       name.textContent = file.name;
+      name.setAttribute("role", "button");
+      name.setAttribute("tabindex", "0");
+      name.setAttribute("aria-label", `Descargar ${file.name}`);
+      name.addEventListener("click", () => downloadFile(file.path, file.name, file.sha));
+      name.addEventListener("keydown", event => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          downloadFile(file.path, file.name, file.sha);
+        }
+      });
       const meta = document.createElement("div");
       meta.className = "file-meta";
       meta.textContent = formatSize(file.size);
       info.append(name, meta);
       const actions = document.createElement("div");
       actions.className = "row";
-      const download = document.createElement("button");
-      download.type = "button";
-      download.textContent = "Bajar";
-      download.addEventListener("click", () => downloadFile(file.path, file.name, file.sha));
       const del = document.createElement("button");
       del.type = "button";
       del.className = "danger";
       del.textContent = "X";
       del.addEventListener("click", () => deleteFile(file, del));
-      actions.append(download, del);
+      actions.append(del);
       row.append(info, actions);
       $("fileList").append(row);
     }
